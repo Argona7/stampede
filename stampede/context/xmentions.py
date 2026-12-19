@@ -1,16 +1,18 @@
-"""X (Twitter) attention via twitterapi.io: mentions of the ticker/contract in the last hour and day, and
-the account the creator declared at launch. Paid per request, so: cache 5 minutes, only for coins the radar
+"""X (Twitter) attention via advanced search: mentions of the ticker/contract in the last hour and day, and
+the account the creator declared at launch. To limit paid lookups: cache 5 minutes, only for coins the radar
 asks about, and a daily call budget. Counts are *observed mentions found by search*, not reach."""
 from __future__ import annotations
 
 import json
 import re
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import requests
 
+from ..env import env
 from ..store import Store
 from .market import bump
 
@@ -18,19 +20,35 @@ BASE = "https://api.twitterapi.io"
 MAX_PAGES = 3  # 20 tweets per page -> at most 60 tweets counted per coin per refresh
 
 
+@dataclass(frozen=True)
+class XSource:
+    base: str
+    key: str | None = field(repr=False)
+
+
+def x_source() -> XSource:
+    """Resolve host and key together at startup, including for background refreshes."""
+    provider = env("STAMPEDE_X_PROVIDER", "twitterapi.io")
+    if provider == "twitterapi.io":
+        return XSource(BASE, env("TWITTERAPI_KEY"))
+    if provider == "blipbird":
+        return XSource("https://api.blipbird.com", env("BLIPBIRD_API_KEY"))
+    raise ValueError("STAMPEDE_X_PROVIDER must be twitterapi.io or blipbird")
+
+
 class XMentions:
-    def __init__(self, store: Store, api_key: str | None, daily_budget: int = 3000, timeout: float = 10.0):
+    def __init__(self, store: Store, api_key: str | None | XSource, daily_budget: int = 3000, timeout: float = 10.0):
         self.store = store
-        self.key = api_key
+        self.source = api_key if isinstance(api_key, XSource) else XSource(BASE, api_key)
         self.daily_budget = daily_budget
         self.timeout = timeout
         self.s = requests.Session()
-        if api_key:
-            self.s.headers.update({"x-api-key": api_key})
+        if self.source.key:
+            self.s.headers.update({"x-api-key": self.source.key})
 
     @property
     def enabled(self) -> bool:
-        return bool(self.key)
+        return bool(self.source.key)
 
     def _cached(self, key: str, max_age_s: float) -> dict[str, Any] | None:
         r = self.store.db.execute("SELECT fetched_at, body FROM x_cache WHERE key=?", (key,)).fetchone()
@@ -55,14 +73,17 @@ class XMentions:
         if not self.enabled or not self._budget_ok():
             return None
         try:
-            r = self.s.get(BASE + path, params=params, timeout=self.timeout)
+            r = self.s.get(self.source.base + path, params=params, timeout=self.timeout, allow_redirects=False)
             bump(self.store, "twitterapi")
             # commit right away: the budget row must not hold the SQLite write lock across the next page's HTTP call (the
             # engine's writer waited up to 46 s behind it in docs/ENGINE-PERF.md)
             self.store.commit()
             if r.status_code != 200:
                 return None
-            return r.json()
+            payload = r.json()
+            if not isinstance(payload, dict) or payload.get("status") in ("error", "failed"):
+                return None
+            return payload
         except (requests.RequestException, ValueError):
             return None
 
@@ -82,9 +103,13 @@ class XMentions:
         truncated = False
         for _ in range(MAX_PAGES):
             d = self._get("/twitter/tweet/advanced_search", {"query": query, "queryType": "Latest", "cursor": cursor})
-            if not d:
+            if not d or not isinstance(d.get("tweets"), list):
+                # A failed request or exhausted budget is not evidence of zero mentions.
+                if not tweets:
+                    return None
+                truncated = True
                 break
-            tweets.extend(d.get("tweets") or [])
+            tweets.extend(d["tweets"])
             if d.get("has_next_page") and d.get("next_cursor"):
                 cursor = d["next_cursor"]
                 if len(tweets) >= MAX_PAGES * 20:
@@ -119,7 +144,9 @@ class XMentions:
         d = self._get("/twitter/user/info", {"userName": handle})
         if not d:
             return None
-        u = d.get("data") or d
+        u = d.get("data", d)
+        if not isinstance(u, dict) or not u.get("userName"):
+            return None
         return self._put(key, {"handle": u.get("userName") or handle, "name": u.get("name"), "followers": u.get("followers"), "created_at": u.get("createdAt"), "verified": u.get("isBlueVerified"), "url": f"https://x.com/{u.get('userName') or handle}"})
 
 

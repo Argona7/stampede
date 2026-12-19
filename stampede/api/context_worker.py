@@ -15,13 +15,13 @@ from typing import Any, Callable
 from ..context.holders import holders as fetch_holders
 from ..context.market import GeckoTerminal, curve_stats
 from ..context.pons import launch_socials
-from ..context.xmentions import XMentions
+from ..context.xmentions import XMentions, XSource
 from ..store import Store
 from . import radar as radar_mod
 
 
 class ContextWorker(threading.Thread):
-    def __init__(self, db_path, clock_fn: Callable[[], int | None], mode: str, window_s: int, span_s: int, api_key: str | None, rpc_factory: Callable[[], Any], context_policy: str = "live", notify: bool = False, top_n: int = 30, alerts: bool = True):
+    def __init__(self, db_path, clock_fn: Callable[[], int | None], mode: str, window_s: int, span_s: int, api_key: str | None | XSource, rpc_factory: Callable[[], Any], context_policy: str = "live", notify: bool = False, top_n: int = 30, alerts: bool = True):
         super().__init__(daemon=True, name="context-worker")
         self.db_path = db_path
         self.clock_fn = clock_fn

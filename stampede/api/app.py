@@ -20,7 +20,7 @@ from ..context.holders import holders as fetch_holders
 from ..context.launch_intel import fetch_exempt
 from ..context.market import GeckoTerminal, budget
 from ..context.pons import launch_socials, sync_lifecycle
-from ..context.xmentions import XMentions
+from ..context.xmentions import XMentions, x_source
 from . import queries
 from . import radar as radar_mod
 from . import traders_api
@@ -119,7 +119,7 @@ def create_app(mode: str = "fixture", window: str = "30m", db: Path | None = Non
         return session_state()
 
     # ---- radar / coin / alerts ----
-    from ..env import env as _env
+    source = x_source()
 
     def _rpc():
         from ..rpc import Rpc
@@ -133,7 +133,7 @@ def create_app(mode: str = "fixture", window: str = "30m", db: Path | None = Non
     # the websocket engine journals both alert rules per block from memory (and notifies); the worker's SQL path stays only
     # for the polling tail and for replay, so a coin is never journaled twice behind the worker's write lock
     engine_alerts = state["live"] is not None and hasattr(state["live"], "perf")
-    worker = ContextWorker(path, clock_now, mode, state["window_s"], 1800, _env("TWITTERAPI_KEY"), _rpc, context_policy=context_policy, notify=notify and not engine_alerts, alerts=not engine_alerts)
+    worker = ContextWorker(path, clock_now, mode, state["window_s"], 1800, source, _rpc, context_policy=context_policy, notify=notify and not engine_alerts, alerts=not engine_alerts)
     worker.start()
     state["worker"] = worker
     from .paper_api import install as install_paper
@@ -200,7 +200,7 @@ def create_app(mode: str = "fixture", window: str = "30m", db: Path | None = Non
             rows = radar_rows_cached(s, w, clock, sp, bool(params["exclude_bots"]))
             out = radar_mod.radar(s, w, clock, sp, limit=limit, rows=rows, **params)
             out["session"] = st
-            out["context"] = {"policy": context_policy, "enabled": worker.status.get("context_enabled"), "x_enabled": bool(_env("TWITTERAPI_KEY")), "last_cycle": worker.status.get("last_cycle"), "budget": budget(s)}
+            out["context"] = {"policy": context_policy, "enabled": worker.status.get("context_enabled"), "x_enabled": bool(source.key), "last_cycle": worker.status.get("last_cycle"), "budget": budget(s)}
             out["preset"] = preset
             return out
         finally:
@@ -226,7 +226,7 @@ def create_app(mode: str = "fixture", window: str = "30m", db: Path | None = Non
             if refresh:
                 gt = GeckoTerminal(s)
                 ctx["market"] = gt.token_market(addr, max_age_s=60)
-                xm = XMentions(s, _env("TWITTERAPI_KEY"))
+                xm = XMentions(s, source)
                 lab = queries.token_labels(s, {addr})[addr]
                 if xm.enabled:
                     ctx["mentions"] = xm.mentions(lab.get("symbol_raw") or lab["symbol"], addr, max_age_s=300)
