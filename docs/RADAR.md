@@ -39,7 +39,7 @@ Filters: minimum wallets in range, coin age, stage (curve / graduated), X 1h ≤
 | Declared socials | strings in the launch transaction calldata (X handle, Telegram, website, description) | coin drawer refresh, live top-10 | 7 days |
 | Market now | GeckoTerminal `networks/robinhood/tokens/{token}/pools` (price, FDV, liquidity, volume, change) | live mode, or drawer refresh | 60 s |
 | Holders / dev | full ERC-20 Transfer history of the coin via public RPC: holders, top-10 share, dev holding and sold share, launch-block buyers | live top-10, or drawer refresh | 5–10 min |
-| X mentions | twitterapi.io advanced search: `"$SYM" OR <contract> OR (SYM (robinhood OR pons OR memecoin))`, last 24 h, up to 60 tweets counted | live top-30, or drawer refresh | 5 min |
+| X mentions | X advanced search: `"$SYM" OR <contract> OR (SYM (robinhood OR pons OR memecoin))`, last 24 h, up to 60 tweets counted | live top-30, or drawer refresh | 5 min |
 | Wallet scores | `stampede.research.backtest --write-scores` on a research store, imported with `stampede wallet-scores --from` | import step | until re-imported |
 | Launch quality | `stampede launch-intel --db <store>` from indexed trades and lifecycle logs: dev buy share, tax-exempt bundle (proxy, exact when `SnipeTaxExempted` logs are indexed), creator tax, deployer record over 30 days, launch-farm flag, snipe-tax zero time (`docs/RESEARCH-LAUNCHES.md`). Shown as the `LAUNCH` column group (dev % · bndl · farm at 1440 px; tax and deployer rate when wider) and the drawer's *Launch* section; not scored yet | batch step; the drawer refresh reads the exact exemption list from the launch receipt | until recomputed |
 | Verdict | `signals.verdict` (stage 4/5): ENTER / WAIT / AVOID with p(≥ 2× within 30 min), p(−50%), EV per trade, the exit plan (TP ladder, trail, stop, time exit, exit-now triggers) and the risk-engine size (fractional Kelly under hard caps, volatility scaling, daily stop; `signals/risk-config.json`). p comes from the walk-forward model pickle `data/models/edge-<date>.pkl` when present, else from the calibrated rule cells in `signals/edge-config.json` (both written by `stampede edge`, measured in `docs/RESEARCH-EDGE.md`). Shown as the `verdict` column (ENTER in red; the short address yields at 1440 px) and the drawer's *Verdict* section; one line on the TUI coin card | computed with every radar row from the row's own features; < 2 ms with the model | per clock |
@@ -47,6 +47,12 @@ Filters: minimum wallets in range, coin age, stage (curve / graduated), X 1h ≤
 Replay mode keeps to as-of-clock on-chain numbers; external "now" data is fetched only in live mode
 (`serve --context live`, default) or with `--context always`. Every external number carries its fetch time.
 Daily call budgets are counted in `api_budget` and shown in `/api/radar`.
+
+If your TwitterAPI.io key returns HTTP 410, set `STAMPEDE_X_PROVIDER=blipbird` and
+`BLIPBIRD_API_KEY` in your local environment and restart the server. This sends ticker,
+contract and profile queries to `api.blipbird.com`. Use a live key for real observations.
+Live results are billed per record. Both providers share the existing daily request limit
+and cache TTL. The default still reads only `TWITTERAPI_KEY` and never switches automatically.
 
 ## Alerts
 
